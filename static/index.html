@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Peringatan Dini ISPU Jakarta</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="wrap">
+      <p class="eyebrow">TUGAS BESAR MACHINE LEARNING · PART 3 ♥</p>
+      <h1>Peringatan Dini ISPU Jakarta</h1>
+      <p class="sub">Masukkan kondisi udara hari ini, model machine learning memprediksi kategori ISPU <b>besok</b>.</p>
+    </div>
+  </header>
+
+  <main class="wrap grid">
+    <section class="card">
+      <h2>Data hari ini</h2>
+      <div class="row2">
+        <label>Stasiun
+          <select v-model="form.stasiun"><option v-for="s in stasiun" :key="s" :value="s">{{ s }}</option></select>
+        </label>
+        <label>Tanggal
+          <input type="date" v-model="form.tanggal">
+        </label>
+      </div>
+
+      <p class="hint">Nilai polutan dalam satuan indeks ISPU. Kolom yang dikosongkan diisi nilai median stasiun.</p>
+      <div class="pol">
+        <label v-for="p in polutan" :key="p">{{ label[p] }}
+          <input type="number" min="0" step="any" v-model="form.hari_ini[p]" placeholder="otomatis">
+        </label>
+      </div>
+
+      <button class="link" type="button" @click="lanjut = !lanjut">
+        {{ lanjut ? 'Sembunyikan' : 'Tambahkan' }} data 2 hari sebelumnya (opsional)
+      </button>
+      <div v-if="lanjut">
+        <p class="hint">Dipakai untuk menghitung rata-rata 3 hari terakhir.</p>
+        <div v-for="(h, i) in form.sebelumnya" :key="i" class="prev">
+          <b>{{ i === 0 ? 'Kemarin' : '2 hari lalu' }}</b>
+          <div class="pol">
+            <label v-for="p in polutan" :key="p">{{ label[p] }}
+              <input type="number" min="0" step="any" v-model="h[p]" placeholder="-">
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="primary" :disabled="loading" @click="kirim">{{ loading ? 'Memproses...' : 'Prediksi besok' }}</button>
+        <button class="ghost" type="button" v-for="c in contoh" :key="c.nama" @click="pakai(c)">Contoh: {{ c.nama }}</button>
+      </div>
+      <p v-if="error" class="err">{{ error }}</p>
+    </section>
+
+    <section class="card result" :class="hasil ? warna(hasil.prediksi_besok) : 'kosong'">
+      <template v-if="hasil">
+        <p class="eyebrow">PREDIKSI KATEGORI ISPU BESOK</p>
+        <h2 class="big">{{ hasil.prediksi_besok }}</h2>
+        <p>{{ hasil.saran }}</p>
+        <p class="meta">Hari ini: <b>{{ hasil.kategori_hari_ini }}</b> (nilai maksimum {{ hasil.nilai_maks_hari_ini }})</p>
+        <h3>Keyakinan model</h3>
+        <div v-for="(v, k) in hasil.probabilitas" :key="k" class="bar">
+          <span>{{ k }}</span>
+          <div class="track"><div class="fill" :class="warna(k)" :style="{ width: (v * 100) + '%' }"></div></div>
+          <span class="pct">{{ (v * 100).toFixed(1) }}%</span>
+        </div>
+      </template>
+      <template v-else>
+        <p class="eyebrow">HASIL PREDIKSI</p>
+        <h2 class="big muted">Belum ada prediksi</h2>
+        <p>Isi data di sebelah kiri atau pilih salah satu contoh, lalu tekan tombol prediksi.</p>
+      </template>
+      <p class="note">Hasil berasal dari model machine learning dan bukan data resmi pemerintah.</p>
+    </section>
+  </main>
+  <footer class="wrap">Syahra Salsabilla · NPM 202343501415 · Kelas R7R · Universitas Indraprasta PGRI</footer>
+</div>
+
+<script>
+const { createApp } = Vue;
+const KOSONG = () => ({ pm25: '', pm10: '', so2: '', co: '', o3: '', no2: '' });
+createApp({
+  data() {
+    return {
+      stasiun: [], polutan: ['pm25', 'pm10', 'so2', 'co', 'o3', 'no2'],
+      label: { pm25: 'PM2,5', pm10: 'PM10', so2: 'SO2', co: 'CO', o3: 'O3', no2: 'NO2' },
+      form: { stasiun: '', tanggal: new Date().toISOString().slice(0, 10), hari_ini: KOSONG(), sebelumnya: [KOSONG(), KOSONG()] },
+      lanjut: false, loading: false, error: '', hasil: null,
+      contoh: [
+        { nama: 'udara bersih', v: { pm25: 25, pm10: 30, so2: 10, co: 8, o3: 20, no2: 12 } },
+        { nama: 'udara sedang', v: { pm25: 70, pm10: 60, so2: 20, co: 15, o3: 55, no2: 25 } },
+        { nama: 'udara buruk', v: { pm25: 140, pm10: 110, so2: 30, co: 25, o3: 90, no2: 40 } },
+      ],
+    };
+  },
+  async mounted() {
+    try {
+      const r = await fetch('/api/meta');
+      const m = await r.json();
+      this.stasiun = m.stasiun;
+      this.form.stasiun = m.stasiun[0] || '';
+    } catch (e) { this.error = 'Tidak dapat terhubung ke server.'; }
+  },
+  methods: {
+    angka(o) {
+      const out = {};
+      for (const p of this.polutan) out[p] = (o[p] === '' || o[p] === null) ? null : Number(o[p]);
+      return out;
+    },
+    pakai(c) { this.form.hari_ini = { ...KOSONG(), ...c.v }; this.kirim(); },
+    warna(k) { return k === 'Baik' ? 'baik' : k === 'Sedang' ? 'sedang' : 'tidak'; },
+    async kirim() {
+      this.error = ''; this.loading = true;
+      try {
+        const body = {
+          stasiun: this.form.stasiun, tanggal: this.form.tanggal,
+          hari_ini: this.angka(this.form.hari_ini),
+          sebelumnya: this.lanjut ? this.form.sebelumnya.map(this.angka) : [],
+        };
+        const r = await fetch('/api/predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!r.ok) throw new Error((await r.json()).detail || 'Permintaan gagal');
+        this.hasil = await r.json();
+      } catch (e) { this.error = 'Gagal memprediksi: ' + e.message; }
+      this.loading = false;
+    },
+  },
+}).mount('#app');
+</script>
+</body>
+</html>
