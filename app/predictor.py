@@ -1,12 +1,11 @@
-"""Logika prediksi. Memuat model XGBoost hasil Colab yang sudah diekspor ke model/model_portable.npz
-(isi pohon-pohonnya sama persis dengan model.joblib) dan menghitungnya dengan numpy,
-sehingga tidak bergantung pada versi XGBoost atau scikit-learn di komputer pengguna."""
+"""Logika prediksi. Memuat model PyTorch (model/model.pth) hasil training di Google Colab.
+Bobot jaringan dibaca dengan torch.load, lalu perhitungan maju (forward) dilakukan dengan numpy."""
 from datetime import date
 from pathlib import Path
 
 import numpy as np
 
-MODEL_PATH = Path(__file__).resolve().parent.parent / "model" / "model_portable.npz"
+MODEL_PATH = Path(__file__).resolve().parent.parent / "model" / "model.pth"
 POLUTAN = ["pm25", "pm10", "so2", "co", "o3", "no2"]
 
 SARAN = {
@@ -18,30 +17,29 @@ SARAN = {
 
 
 class Predictor:
-    def __init__(self, path=MODEL_PATH):
-        if not Path(path).exists():
-            raise FileNotFoundError("File model tidak ditemukan di folder model/.")
-        z = np.load(path, allow_pickle=False)
-        self.left, self.right = z["left"], z["right"]
-        self.feat, self.thr = z["feat"], z["thr"]
-        self.default_left, self.value = z["default_left"], z["value"]
-        self.roots, self.tree_class = z["roots"], z["tree_class"]
-        self.base_score = z["base_score"]
-        self.fitur = [str(f) for f in z["fitur"]]
-        self.kelas = [str(k) for k in z["kelas"]]
-        self.med_cols = [str(c) for c in z["med_cols"]]
-        self.med_index = [str(s) for s in z["med_stasiun"]]
-        self.med_matrix, self.med_umum = z["med_matrix"], z["med_umum"]
+    def __init__(self, path=MODEL_PATH, paket=None):
+        if paket is None:
+            if not Path(path).exists():
+                raise FileNotFoundError("File model.pth tidak ditemukan di folder model/.")
+            import torch
+            paket = torch.load(path, map_location="cpu", weights_only=True)
+        arr = lambda t: np.asarray(t.detach().cpu().numpy() if hasattr(t, "detach") else t, dtype=np.float32)
+        sd = paket["state_dict"]
+        idx = sorted({int(k.split(".")[1]) for k in sd if k.endswith(".weight")})
+        self.layers = [(arr(sd[f"net.{i}.weight"]), arr(sd[f"net.{i}.bias"])) for i in idx]
+        self.mean, self.std = arr(paket["mean"]), arr(paket["std"])
+        self.fitur = [str(f) for f in paket["fitur"]]
+        self.kelas = [str(k) for k in paket["kelas"]]
+        self.med_stn = paket["median_stasiun"]
+        self.med_umum = paket["median_umum"]
         self.stasiun = [f[4:] for f in self.fitur if f.startswith("stn_")]
 
     def meta(self):
         return {"stasiun": self.stasiun, "polutan": POLUTAN, "kelas": self.kelas}
 
     def _median(self, stasiun, kolom):
-        j = self.med_cols.index(kolom)
-        if stasiun in self.med_index:
-            return float(self.med_matrix[self.med_index.index(stasiun), j])
-        return float(self.med_umum[j])
+        sumber = self.med_stn[stasiun] if stasiun in self.med_stn else self.med_umum
+        return float(sumber[kolom])
 
     @staticmethod
     def kategori_dari_nilai(nilai_maks):
@@ -52,20 +50,14 @@ class Predictor:
         return 2
 
     def _proba(self, x):
-        """Menelusuri seluruh pohon XGBoost, menjumlahkan nilai daun per kelas, lalu softmax."""
-        x = np.asarray(x, dtype=np.float32)
-        cur = self.roots.copy()
-        while True:
-            kiri = self.left[cur]
-            daun = kiri < 0
-            if daun.all():
-                break
-            v = x[self.feat[cur]]
-            ke_kiri = np.where(np.isnan(v), self.default_left[cur], v < self.thr[cur])
-            cur = np.where(daun, cur, np.where(ke_kiri, kiri, self.right[cur]))
-        margin = self.base_score.copy()
-        np.add.at(margin, self.tree_class, self.value[cur].astype(np.float64))
-        e = np.exp(margin - margin.max())
+        """Forward neural network: standarisasi -> (Linear + ReLU)... -> Linear -> softmax."""
+        h = (np.asarray(x, dtype=np.float32) - self.mean) / self.std
+        for i, (w, b) in enumerate(self.layers):
+            h = h @ w.T + b
+            if i < len(self.layers) - 1:
+                h = np.maximum(h, 0)
+        h = h.astype(np.float64)
+        e = np.exp(h - h.max())
         return e / e.sum()
 
     def prediksi(self, stasiun, tanggal, hari_ini, sebelumnya=None):
