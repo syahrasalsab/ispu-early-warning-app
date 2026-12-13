@@ -8,7 +8,7 @@ Dibuat untuk Tugas Besar Machine Learning Part 3.
 - Kelas: R7R, Universitas Indraprasta PGRI
 
 ## Teknologi
-- Model: XGBoost hasil tuning (dilatih di Google Colab, `model/model.joblib`, dipakai aplikasi lewat `model/model_portable.npz`)
+- Model: jaringan saraf (PyTorch MLP) hasil tuning, dilatih di Google Colab dan disimpan sebagai `model/model.pth`
 - Backend: Python, FastAPI
 - Antarmuka: Vue.js (satu halaman, `static/index.html`)
 - Data latih: Kaggle, *Air Quality Index in Jakarta* (senadu34), data asli Satu Data Jakarta
@@ -17,7 +17,7 @@ Dibuat untuk Tugas Besar Machine Learning Part 3.
 ```
 app/            kode backend (main.py = API, predictor.py = logika prediksi)
 static/         antarmuka web (index.html, style.css)
-model/          model.joblib (hasil unduhan dari Colab)
+model/          model.pth (hasil unduhan dari Colab)
 requirements.txt
 ```
 
@@ -40,9 +40,6 @@ Pilih stasiun dan tanggal, isi nilai polutan hari ini (kosong = diisi median sta
 Opsional: isi data 2 hari sebelumnya untuk rata-rata 3 hari. Tombol contoh mengisi data otomatis.
 
 ## Tentang file model
-- `model/model.joblib`: model XGBoost hasil tuning yang diunduh dari Google Colab (Part 2).
-- `model/model_portable.npz`: isi pohon-pohon model yang sama persis, diekspor ke format numpy supaya aplikasi bisa berjalan
-  tanpa memasang XGBoost atau scikit-learn (menghindari ketidakcocokan versi library). Aplikasi memakai file ini.
+- `model/model.pth`: model PyTorch hasil training di Google Colab (bobot jaringan, nilai standarisasi, daftar fitur, dan median pengisi data kosong). Aplikasi memuatnya dengan `torch.load`.
 
-## Catatan
 Hasil prediksi berasal dari model machine learning dan bukan data resmi pemerintah.
